@@ -12,18 +12,10 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(
-        String(255),
-        unique=True,
-        nullable=False
-    )
-    password_hash: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False
-    )
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        nullable=True
+        DateTime, default=datetime.now, nullable=True
     )
 
 
@@ -31,18 +23,9 @@ class Course(Base):
     __tablename__ = "courses"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False
-    )
-    user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id"),
-        nullable=False
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.now
-    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
 class Document(Base):
@@ -50,22 +33,10 @@ class Document(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
-    title: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False
-    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    filename: Mapped[str] = mapped_column(
-        String(255),
-        nullable=False
-    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    course_id: Mapped[int] = mapped_column(
-        ForeignKey("courses.id"),
-        nullable=False
-    )
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.now
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
