@@ -1,8 +1,10 @@
 from datetime import timedelta
 from secrets import token_urlsafe
+
 import jwt
 import pytest
-from app.security import hash_password, verify_password, issue_token, read_token
+
+from app.security import hash_password, issue_token, read_token, verify_password
 
 
 def test_hash():

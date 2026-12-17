@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 
 import jwt
@@ -23,7 +23,7 @@ def verify_password(password: str, encoded: str) -> bool:
 def issue_token(
     user_id: int, key: str, lifetime: timedelta = timedelta(minutes=30)
 ) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return jwt.encode(
         {
             "sub": str(user_id),

@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app import auth
+from app import auth, courses, documents
 from app.database import build_engine
 from app.models import Base
 
@@ -37,6 +37,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="DocFlow", version="1.0.0", lifespan=lifespan)
 app.include_router(auth.router)
+app.include_router(courses.router)
+app.include_router(documents.router)
 
 
 @app.exception_handler(RequestValidationError)
