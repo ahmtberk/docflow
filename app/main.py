@@ -10,8 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import auth, courses, documents
-from app.database import build_engine
-from app.models import Base
+from app.database import build_engine, upgrade_database
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +29,7 @@ async def lifespan(app: FastAPI):
     app.state.uploads.mkdir(parents=True, exist_ok=True)
     app.state.engine = build_engine(url)
     try:
-        Base.metadata.create_all(app.state.engine)
+        upgrade_database(app.state.engine)
         yield
     finally:
         app.state.engine.dispose()

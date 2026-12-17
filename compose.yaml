@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: docflow
+      POSTGRES_USER: docflow
+      POSTGRES_PASSWORD: ${DOCFLOW_DB_PASSWORD:?Set DOCFLOW_DB_PASSWORD in .env.docker}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docflow -d docflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://docflow:${DOCFLOW_DB_PASSWORD}@db:5432/docflow
+      JWT_SECRET: ${DOCFLOW_JWT_SECRET:?Set DOCFLOW_JWT_SECRET in .env.docker}
+      UPLOAD_DIR: /data/uploads
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - documents:/data
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  worker:
+    build: .
+    command: ["python", "-m", "celery", "-A", "app.worker:celery", "worker", "--pool=solo", "--loglevel=INFO"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://docflow:${DOCFLOW_DB_PASSWORD}@db:5432/docflow
+      UPLOAD_DIR: /data/uploads
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - documents:/data:ro
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  database:
+  documents:
+  queue:

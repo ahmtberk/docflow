@@ -26,6 +26,7 @@ def main():
             [str(python), "-m", "pip", "install", "-r", "requirements.txt"], check=True
         )
         stamp.write_text(digest)
+    subprocess.run([str(python), "scripts/setup_ocr.py"], check=True)
     if not (ROOT / ".env").exists():
         with (ROOT / ".env").open("x", encoding="utf-8") as config:
             config.write(

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String, Text, false
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -24,7 +24,7 @@ class Course(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
@@ -37,6 +37,24 @@ class Document(Base):
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
 
-    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), nullable=False)
+    # Older uploads may have no readable file to extract these values from.
+    size_bytes: Mapped[int | None]
+    page_count: Mapped[int | None]
+    text_status: Mapped[str] = mapped_column(String(16), server_default="pending")
+    text_job: Mapped[str | None] = mapped_column(String(32))
+    queued_at: Mapped[datetime | None]
+
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), index=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class DocumentPage(Base):
+    __tablename__ = "document_pages"
+
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    page_number: Mapped[int] = mapped_column(primary_key=True)
+    content: Mapped[str] = mapped_column(Text)
+    is_ocr: Mapped[bool] = mapped_column(server_default=false())

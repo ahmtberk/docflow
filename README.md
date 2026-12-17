@@ -1,6 +1,6 @@
 # DocFlow
 
-A private course library built with FastAPI, SQLAlchemy and PostgreSQL. Students can organise PDFs by course, search by title, rename files and download the original documents. The Turkish web interface uses the same REST API as the interactive API docs.
+A private course library built with FastAPI, SQLAlchemy and PostgreSQL. Students can organise PDFs by course, search by title, read extracted text page by page and download the original documents. The Turkish web interface uses the same REST API as the interactive API docs.
 
 ## Try it locally
 
@@ -13,14 +13,14 @@ py run.py
 On macOS and Linux use `python3 run.py`. The launcher installs the pinned dependencies into `.venv`. If no `.env` exists it creates a random JWT secret and uses a separate SQLite demo database with files under `uploads/demo`. The first run needs internet access. Stop the server with Ctrl+C.
 
 1. Open [DocFlow](http://127.0.0.1:8000), choose **Kayıt ol** and enter an email and a password of at least eight characters.
-2. Select **Ders ekle**, name a course, then choose **PDF yükle**. Try searching by title, renaming and downloading a file.
+2. Select **Ders ekle**, name a course, then choose **PDF yükle**. When the PDF has been processed, choose **Metni oku** to read its text.
 3. Sign out and create a second account. Its library starts empty.
 
 To debug, stop the server, install the Python and Python Debugger extensions in VS Code, select the interpreter in `.venv` and press F5. The provided launch configuration starts Uvicorn without the reloader so breakpoints stay in a single process.
 
 ## Use PostgreSQL
 
-Create a database named `docflow` if you have no database yet. The application creates missing tables on startup. It does not drop existing tables, migrate schema changes or reassign historical data.
+Create a database named `docflow` if you have no database yet. The local app applies pending Alembic migrations on startup. Changing the database URL does not copy data between databases.
 
 Run the local launcher once and stop it. Keep the generated secret in `.env` and change these two lines. Replace the placeholder with the URL-encoded password of your database account.
 
@@ -32,6 +32,43 @@ UPLOAD_DIR=uploads
 Alternatively, copy `.env.example` to `.env` before first launch and generate a secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Shell environment variables override the file. Keep secrets and PDFs out of Git.
 
 For an existing installation, back up the database and files together. Set `UPLOAD_DIR` to the full path of your original uploads folder (forward slashes work on Windows). The application reads the original UUID-based paths with either slash convention. Older courses belong to the user recorded in `courses.user_id`. The prototype assigned every course to user 1. Verify that ownership before making the data available to other people. Creating a new account will not move those courses.
+
+## Run with Docker Compose
+
+With Python and Docker Compose available, run these commands from the repository root.
+
+```powershell
+python scripts/docker_env.py
+docker compose --env-file .env.docker up --build --wait
+```
+
+Open [the containerized app](http://127.0.0.1:8001). It starts with its own PostgreSQL database and PDF volume. The local app on port 8000 keeps its existing data. Keep the generated `.env.docker` with the volumes. Running the helper again preserves the existing secrets. Stop the containers with `docker compose --env-file .env.docker down`.
+
+## Background extraction and OCR
+
+The launcher and Docker build fetch the Turkish and English [Tesseract models](https://github.com/tesseract-ocr/tessdata_fast) and verify their SHA-256 hashes. For manual installations, run `python scripts/setup_ocr.py` within the virtual environment. Recognition runs locally. Image-only pages are rendered with PDFium and read with Tesseract. Check OCR text against the original when numbers, formulas or layout matter.
+
+After an upload commits, FastAPI schedules extraction in the background. Without `REDIS_URL`, this runs in the API process. Compose starts a separate Redis broker and Celery worker by default. The broker receives only a document ID and a job ID. To use your own Redis instance, set `REDIS_URL` in `.env`, restart the API and run `python -m celery -A app.worker:celery worker --pool=solo --loglevel=INFO` from the same environment with access to the same database and upload directory.
+
+Revisions `0004` and `0005` add extraction state and page text. For older files, run `python -m app.process_existing` after applying migrations. Extraction preserves page numbers, skips completed jobs and caps input at 2,500 pages and output at 5 million characters per document. The UI allows retrying failed jobs and jobs that remain queued or processing for ten minutes. Deleting a document removes its extracted pages through a foreign key cascade.
+
+## Database migrations and older PDFs
+
+Revision `0001` creates the original tables if needed. Revision `0002` adds `size_bytes` and `page_count` to `documents`. New uploads save both values during validation. Old documents have null values until you run the optional backfill from the project root with the app stopped.
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m app.backfill
+.\.venv\Scripts\python.exe -m alembic current
+```
+
+The backfill reads local PDFs, skips missing or invalid files and can be run again. The library shows available metadata under each title. For future model changes, generate a revision with `python -m alembic revision --autogenerate -m "describe the change"` in the activated environment and review it before restarting the app.
+
+## Course totals
+
+`GET /courses` returns `document_count` and `total_pages` for each course owned by the signed-in user. Empty courses return zero for both values. When a PDF lacks a page count, the course total is null and the UI shows only the document count.
+
+Compare [the SQL example](sql/course_summary.sql) with [list_courses](app/courses.py). Revision `0003` adds indexes on `courses.user_id` and `documents.course_id` for the ownership filter and join.
 
 ## How a request works
 
@@ -53,9 +90,17 @@ Use [Swagger UI](http://127.0.0.1:8000/docs). Call `POST /login` with a JSON ema
 | GET, POST | `/courses` | List or create courses |
 | PATCH, DELETE | `/courses/{id}` | Rename or delete an empty course |
 | POST | `/courses/{id}/documents` | Upload one PDF in multipart field `file` |
-| GET | `/documents` | List documents, optionally with `?course_id=1` |
+| GET | `/documents` | Return a page of matching documents and the `X-Total-Count` header |
 | GET | `/documents/{id}/download` | Download an owned PDF |
+| GET | `/documents/{id}/pages/{page_number}` | Read one page of text and its OCR flag, starting at page 1 |
+| POST | `/documents/{id}/process` | Queue an unprocessed PDF or retry a failed, empty or stale job |
 | PATCH, DELETE | `/documents/{id}` | Rename or remove a document |
+
+### Document search
+
+`GET /documents?course_id=1&q=ders&min_pages=25&sort=pages&page=1&page_size=10` finds titles containing “ders” within one course, with at least 25 pages. The title match uses Turkish casing and treats `%` and `_` literally. Omit `course_id` to search all of your courses.
+
+The API returns an array. Clients that previously fetched all documents in one request should now request successive pages until they reach the matching count in `X-Total-Count`. Page numbers start at 1. The API defaults to 20 documents per page and allows 1–100. The web app requests 10. Sorting supports `newest` (default), `oldest`, `pages` and `size`. Both numeric sorts use descending order with unknown values last.
 
 ## Tests
 
@@ -68,6 +113,8 @@ After running the launcher, use the virtual environment in PowerShell.
 
 Tests default to disposable SQLite databases. For PostgreSQL, set `TEST_DATABASE_URL` to a separate test database using the `postgresql+psycopg` driver. Each test creates and removes a unique schema. The database role needs permission to create schemas.
 
+The [GitHub Actions workflow](.github/workflows/tests.yml) runs the suite against SQLite and PostgreSQL, builds the Docker image, starts both services, checks the health endpoint and verifies that migrations match the models.
+
 ## Scope
 
-This is a local portfolio application. The 20 MiB PDF limit is checked after multipart parsing. For an internet deployment, enforce body limits at the reverse proxy, isolate file parsing and malware scanning, add TLS, rate limits and storage quotas, and plan database migrations and backups. Search covers titles only. No external AI services are called.
+This is a local portfolio application. The 20 MiB PDF limit is checked after multipart parsing. For an internet deployment, enforce body limits at the reverse proxy, isolate file parsing and malware scanning, add TLS, rate limits and storage quotas, and run migrations once before starting multiple workers. Search covers titles only. No external AI services are called.

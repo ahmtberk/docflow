@@ -3,18 +3,25 @@ import secrets
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
+from pypdf import PdfWriter
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from app.main import app
-from app.models import Document
-from tests.test_pdf import sample
+from app.backfill import fill_missing_metadata
+from app.database import build_engine, upgrade_database
+from app.main import ROOT, app
+from app.models import Document, DocumentPage
+from app.processing import process_document
+from tests.test_pdf import sample, text_pdf
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path):
+def database_url(monkeypatch, tmp_path):
+    monkeypatch.setenv("REDIS_URL", "")
     url = os.environ.get("TEST_DATABASE_URL")
     admin = None
     if url:
@@ -34,13 +41,69 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(48))
     try:
-        with TestClient(app) as c:
-            yield c
+        yield url
     finally:
         if admin is not None:
             with admin.begin() as connection:
                 connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
             admin.dispose()
+
+
+@pytest.fixture
+def client(database_url):
+    with TestClient(app) as c:
+        yield c
+
+
+def test_pre_alembic_library(database_url, tmp_path):
+    engine = build_engine(database_url)
+    uploads = tmp_path / "uploads"
+    path = uploads / "1" / ("a" * 32 + ".pdf")
+    path.parent.mkdir(parents=True)
+    pdf = PdfWriter()
+    for _ in range(3):
+        pdf.add_blank_page(width=200, height=300)
+    pdf.write(path)
+    try:
+        # Recreate the original unversioned schema, with one missing file.
+        config = Config(ROOT / "alembic.ini")
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0001")
+            connection.execute(text("DROP TABLE alembic_version"))
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, email, password_hash) "
+                    "VALUES (1, 'old@example.com', 'unused')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO courses (id, name, user_id, created_at) "
+                    "VALUES (1, 'Math', 1, CURRENT_TIMESTAMP)"
+                )
+            )
+            for i, name in enumerate(["a", "b"], start=1):
+                connection.execute(
+                    text(
+                        "INSERT INTO documents (id, title, filename, course_id, created_at) "
+                        "VALUES (:id, 'Notes', :filename, 1, CURRENT_TIMESTAMP)"
+                    ),
+                    {"id": i, "filename": f"uploads/1/{name * 32}.pdf"},
+                )
+        upgrade_database(engine)
+        upgrade_database(engine)
+        with Session(engine) as db:
+            assert db.get(Document, 1).page_count is None
+            assert fill_missing_metadata(db, uploads) == (1, 1)
+            assert fill_missing_metadata(db, uploads) == (0, 1)
+            saved = db.get(Document, 1)
+            assert saved.title == "Notes"
+            assert saved.page_count == 3
+            assert saved.size_bytes == path.stat().st_size
+            assert db.get(Document, 2).size_bytes is None
+    finally:
+        engine.dispose()
 
 
 def account(client, email="student@example.com"):
@@ -68,6 +131,8 @@ def upload(client, h, cid):
     )
     assert response.status_code == 201, response.text
     assert "filename" not in response.json()
+    assert response.json()["page_count"] == 1
+    assert response.json()["size_bytes"] == len(body)
     return response.json()["id"], body
 
 
@@ -122,6 +187,143 @@ def test_ownership(client):
     assert client.get(f"/documents/{did}/download", headers=a).content == body
 
 
+def test_course_summary(client):
+    owner = account(client)
+    other = account(client, "other@example.com")
+    upload(client, other, course(client, other))
+    cid = course(client, owner)
+    empty = course(client, owner)
+    did, _ = upload(client, owner, cid)
+    upload(client, owner, cid)
+
+    def totals():
+        rows = client.get("/courses", headers=owner).json()
+        return [(r["id"], r["document_count"], r["total_pages"]) for r in rows]
+
+    assert totals() == [(empty, 0, 0), (cid, 2, 2)]
+    with Session(app.state.engine) as db:
+        db.get(Document, did).page_count = 25
+        db.commit()
+    assert totals() == [(empty, 0, 0), (cid, 2, 26)]
+    with Session(app.state.engine) as db:
+        db.get(Document, did).page_count = None
+        db.commit()
+    assert totals() == [(empty, 0, 0), (cid, 2, None)]
+    assert client.delete(f"/documents/{did}", headers=owner).status_code == 204
+    assert totals() == [(empty, 0, 0), (cid, 1, 1)]
+
+
+def test_document_search_and_pagination(client):
+    h = account(client)
+    cid = course(client, h)
+    another = course(client, h)
+    other = account(client, "other@example.com")
+    private = course(client, other)
+    with Session(app.state.engine) as db:
+        rows = [
+            (cid, "İŞLETME %_1", 25, 500),
+            (cid, "İşletme 2", 36, 200),
+            (cid, "IŞIK", None, None),
+            (cid, "İşletme 3", 36, 100),
+            (another, "İşletme 4", 30, 300),
+            (private, "İşletme 5", 99, 900),
+        ]
+        for i, (course_id, title, pages, size) in enumerate(rows):
+            db.add(
+                Document(
+                    course_id=course_id,
+                    title=title,
+                    filename=f"{i}.pdf",
+                    page_count=pages,
+                    size_bytes=size,
+                )
+            )
+        db.commit()
+
+    def search(**params):
+        response = client.get("/documents", headers=h, params=params)
+        assert response.status_code == 200, response.text
+        titles = [row["title"] for row in response.json()]
+        return int(response.headers["X-Total-Count"]), titles
+
+    assert search(q=" işletme ", sort="oldest", page_size=1) == (4, ["İŞLETME %_1"])
+    assert search(q="%_") == (1, ["İŞLETME %_1"])
+    assert search(q="ışık") == (1, ["IŞIK"])
+    assert search(q="isik") == (0, [])
+    assert search(sort="size", page_size=2) == (5, ["İŞLETME %_1", "İşletme 4"])
+    assert search(sort="pages", page=5, page_size=1) == (5, ["IŞIK"])
+    filters = dict(course_id=cid, min_pages=30, q="iş", sort="pages", page_size=1)
+    assert search(page=1, **filters) == (2, ["İşletme 3"])
+    assert search(page=2, **filters) == (2, ["İşletme 2"])
+    assert search(page=3, **filters) == (2, [])
+    for params in ({"page": 0}, {"page_size": 101}, {"sort": "bad"}, {"min_pages": 0}):
+        assert client.get("/documents", headers=h, params=params).status_code == 422
+
+
+def test_page_reader_and_ownership(client):
+    h = account(client)
+    other = account(client, "other@example.com")
+    cid = course(client, h)
+    result = client.post(
+        f"/courses/{cid}/documents", headers=h, files={"file": ("a.pdf", text_pdf())}
+    )
+    assert result.json()["text_status"] == "queued"
+    assert "text_job" not in result.json()
+    did = result.json()["id"]
+    url = f"/documents/{did}"
+    assert client.get("/documents", headers=h).json()[0]["text_status"] == "ready"
+    for n, expected in enumerate(["First page", "", "Last page"], 1):
+        page = client.get(f"{url}/pages/{n}", headers=h)
+        assert page.json() == {"content": expected, "page_number": n, "is_ocr": False}
+        assert "no-store" in page.headers["cache-control"]
+    assert client.get(f"{url}/pages/4", headers=h).status_code == 404
+    assert client.get(f"{url}/pages/1", headers=other).status_code == 404
+    assert client.post(f"{url}/process", headers=other).status_code == 404
+    assert client.post(f"{url}/process", headers=h).status_code == 409
+    assert client.delete(url, headers=h).status_code == 204
+    with Session(app.state.engine) as db:
+        assert db.get(DocumentPage, (did, 1)) is None
+
+
+def test_failed_extraction_can_retry(client, monkeypatch):
+    h = account(client)
+    cid = course(client, h)
+    with monkeypatch.context() as patch:
+        def fail(_path):
+            raise ValueError("Unreadable")
+
+        patch.setattr("app.processing.extract_pages", fail)
+        result = client.post(
+            f"/courses/{cid}/documents", headers=h, files={"file": ("a.pdf", text_pdf())}
+        )
+    did = result.json()["id"]
+    assert client.get("/documents", headers=h).json()[0]["text_status"] == "failed"
+    with Session(app.state.engine) as db:
+        previous_job = db.get(Document, did).text_job
+    assert client.post(f"/documents/{did}/process", headers=h).status_code == 202
+    process_document(app.state.engine, app.state.uploads, did, previous_job)
+    with Session(app.state.engine) as db:
+        assert db.get(Document, did).text_status == "ready"
+        assert db.get(DocumentPage, (did, 3)).content == "Last page"
+
+
+def test_duplicate_jobs_and_deleted_document(client, monkeypatch):
+    h = account(client)
+    jobs = []
+    monkeypatch.setattr("app.documents.dispatch", lambda *args: jobs.append(args))
+    cid = course(client, h)
+    did, _ = upload(client, h, cid)
+    assert client.post(f"/documents/{did}/process", headers=h).status_code == 409
+    process_document(*jobs[0])
+    process_document(*jobs[0])
+    assert client.get("/documents", headers=h).json()[0]["text_status"] == "no_text"
+    did, _ = upload(client, h, cid)
+    assert client.delete(f"/documents/{did}", headers=h).status_code == 204
+    process_document(*jobs[1])
+    with Session(app.state.engine) as db:
+        assert db.get(Document, did) is None
+
+
 def test_lifecycle(client):
     h = account(client)
     cid = course(client, h)
@@ -132,10 +334,10 @@ def test_lifecycle(client):
         == "Language"
     )
     did, body = upload(client, h, cid)
-    assert (
-        client.get(f"/documents?course_id={cid}", headers=h).json()[0]["title"]
-        == "Çalışma"
-    )
+    saved = client.get(f"/documents?course_id={cid}", headers=h).json()[0]
+    assert saved["title"] == "Çalışma"
+    assert saved["page_count"] == 1
+    assert saved["size_bytes"] == len(body)
     assert client.delete(f"/courses/{cid}", headers=h).status_code == 409
     assert (
         client.patch(

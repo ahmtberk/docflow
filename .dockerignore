@@ -1,0 +1,16 @@
+**
+!app/
+!app/*.py
+!app/web/
+!app/web/*.html
+!app/web/*.js
+!app/web/*.css
+!alembic.ini
+!migrations/
+!migrations/env.py
+!migrations/versions/
+!migrations/versions/*.py
+!migrations/script.py.mako
+!requirements.txt
+!scripts/
+!scripts/setup_ocr.py

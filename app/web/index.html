@@ -77,21 +77,51 @@
             <h1 id="heading">Tüm belgeler</h1>
             <button id="add" class="primary">＋ PDF yükle</button>
           </div>
+          <small id="summary"></small>
           <div id="manage" hidden>
             <button id="editCourse">Ders adını değiştir</button
             ><button id="deleteCourse" class="danger">Dersi sil</button>
           </div>
-          <input
-            type="search"
-            id="filter"
-            placeholder="Belge başlığında ara…"
-            aria-label="Belge başlığında ara"
-          />
+          <div class="filters">
+            <input type="search" id="filter" maxlength="250"
+              placeholder="Belge başlığında ara…" aria-label="Belge başlığında ara" />
+            <select id="minPages" aria-label="En az sayfa sayısı">
+              <option value="">Tüm uzunluklar</option>
+              <option value="10">10+ sayfa</option>
+              <option value="25">25+ sayfa</option>
+              <option value="50">50+ sayfa</option>
+              <option value="100">100+ sayfa</option>
+            </select>
+            <select id="sort" aria-label="Belge sıralaması">
+              <option value="newest">En yeni</option>
+              <option value="oldest">En eski</option>
+              <option value="pages">En çok sayfa</option>
+              <option value="size">En büyük dosya</option>
+            </select>
+          </div>
+          <small id="results" role="status"></small>
           <div id="files"></div>
+          <nav id="pagination" aria-label="Belge sayfaları" hidden>
+            <button id="previous">← Önceki</button>
+            <small id="page"></small>
+            <button id="next">Sonraki →</button>
+          </nav>
           <input type="file" id="picker" accept="application/pdf,.pdf" hidden />
         </article>
       </section>
     </main>
+    <dialog id="reader" aria-labelledby="readerTitle">
+      <div class="row">
+        <h2 id="readerTitle"></h2>
+        <button id="readerClose">Kapat</button>
+      </div>
+      <div id="pageText" tabindex="0" aria-live="polite"></div>
+      <div class="row">
+        <button id="pageBack">← Önceki</button>
+        <small id="pageNumber"></small>
+        <button id="pageForward">Sonraki →</button>
+      </div>
+    </dialog>
     <dialog id="dialog">
       <form id="editor">
         <h2 id="action"></h2>

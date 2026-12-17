@@ -239,8 +239,22 @@ article h1 {
 #manage {
   margin: 12px 0;
 }
-#filter {
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
   margin: 22px 0 10px;
+}
+.filters select {
+  font-size: 14px;
+  min-width: 0;
+}
+#pagination {
+  margin-top: 18px;
+  justify-content: center;
+}
+#pagination button:disabled {
+  cursor: default;
 }
 .file {
   border-bottom: 1px solid var(--line);
@@ -264,6 +278,7 @@ article h1 {
 }
 .actions {
   gap: 0;
+  flex-wrap: wrap;
 }
 .actions button {
   padding: 8px;
@@ -294,7 +309,38 @@ dialog p {
   margin: 0;
   overflow-wrap: anywhere;
 }
+#reader {
+  width: min(760px, 94vw);
+  padding: clamp(14px, 4vw, 30px);
+}
+#readerTitle {
+  font-size: 21px;
+  overflow-wrap: anywhere;
+}
+#pageText {
+  height: 54vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  margin: 16px 0;
+  padding: 18px;
+  background: #faf9f5;
+  border-radius: 12px;
+}
+#reader .row {
+  gap: 4px;
+}
 @media (max-width: 780px) {
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #filter {
+    grid-column: 1 / -1;
+  }
+  .filters select {
+    padding: 10px 6px;
+  }
   #auth,
   #workspace {
     grid-template-columns: minmax(0, 1fr);

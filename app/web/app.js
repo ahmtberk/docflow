@@ -5,7 +5,9 @@ let token = "",
   courses = [],
   docs = [],
   active = null;
-let noticeTimeout, onSave;
+const pageSize = 10;
+let noticeTimeout, onSave, searchTimer, pollTimer;
+let page = 1, requestId = 0;
 
 const messages = {
   "Invalid email or password": "E-posta veya şifre yanlış.",
@@ -41,15 +43,20 @@ function logout() {
   docs = [];
   el("dialog").close();
   el("access").reset();
-  el("filter").value = "";
+  resetFilters();
+  requestId++;
+  clearTimeout(pollTimer);
+  el("reader").close();
+  el("sort").value = "newest";
   el("files").replaceChildren();
   el("courses").replaceChildren();
   el("workspace").hidden = el("logout").hidden = true;
   el("auth").hidden = false;
   mode(false);
 }
-async function api(path, method = "GET", data = null, binary = false) {
+async function api(path, method = "GET", data = null, format = "json") {
   const headers = {};
+  const session = token;
   if (token) headers.Authorization = "Bearer " + token;
   const multipart = data instanceof FormData;
   if (data && !multipart) headers["Content-Type"] = "application/json";
@@ -61,13 +68,20 @@ async function api(path, method = "GET", data = null, binary = false) {
     cache: "no-store",
   });
   if (!response.ok) {
-    if (response.status === 401 && token) logout();
+    if (response.status === 401 && token && session === token) logout();
     const { detail } = await response.json().catch(() => ({}));
     if (Array.isArray(detail)) throw Error("Girdiğin bilgileri kontrol et.");
     throw Error(messages[detail] || detail || "İşlem tamamlanamadı.");
   }
   if (response.status === 204) return;
-  return binary ? response.blob() : response.json();
+  if (format === "blob") return response.blob();
+  if (format === "page") {
+    return {
+      items: await response.json(),
+      total: Number(response.headers.get("X-Total-Count")),
+    };
+  }
+  return response.json();
 }
 function mode(register) {
   registering = register;
@@ -119,12 +133,64 @@ function button(text, fn, cls) {
 }
 async function refresh() {
   const current = token;
-  const [list, files] = await Promise.all([api("/courses"), api("/documents")]);
+  const list = await api("/courses");
   if (current !== token) return;
   courses = list;
-  docs = files;
-  if (!courses.some((c) => c.id === active)) active = null;
+  if (active && !courses.some((c) => c.id === active)) {
+    active = null;
+    resetFilters();
+  }
   render();
+  await loadDocuments(page);
+}
+function resetFilters() {
+  clearTimeout(searchTimer);
+  el("filter").value = "";
+  el("minPages").value = "";
+  page = 1;
+}
+async function loadDocuments(target = 1, polling = false) {
+  clearTimeout(searchTimer);
+  clearTimeout(pollTimer);
+  const id = ++requestId;
+  const q = el("filter").value.trim();
+  const min = el("minPages").value;
+  const params = new URLSearchParams({
+    page: target,
+    page_size: pageSize,
+    sort: el("sort").value,
+  });
+  if (active) params.set("course_id", active);
+  if (q) params.set("q", q);
+  if (min) params.set("min_pages", min);
+  if (!polling) {
+    el("results").textContent = "Yükleniyor…";
+    el("pagination").hidden = true;
+    el("files").replaceChildren();
+  }
+  let result;
+  try {
+    result = await api("/documents?" + params, "GET", null, "page");
+  } catch (error) {
+    if (id !== requestId) return;
+    el("results").textContent = "Belgeler yüklenemedi.";
+    throw error;
+  }
+  // A slower response from a previous search must not overwrite newer results.
+  if (id !== requestId) return;
+  const pages = Math.max(1, Math.ceil(result.total / pageSize));
+  if (target > pages) return loadDocuments(pages);
+  page = target;
+  docs = result.items;
+  el("results").textContent = q || min ? result.total + " sonuç" : "";
+  el("pagination").hidden = pages <= 1;
+  el("page").textContent = page + " / " + pages;
+  el("previous").disabled = page === 1;
+  el("next").disabled = page === pages;
+  renderFiles();
+  if (docs.some(inProgress)) {
+    pollTimer = setTimeout(() => run(() => loadDocuments(page, true)), 3000);
+  }
 }
 function selected() {
   return courses.find((c) => c.id === active);
@@ -132,58 +198,117 @@ function selected() {
 function render() {
   const list = el("courses");
   list.replaceChildren();
-  for (const c of [{ id: null, name: "Tüm belgeler" }, ...courses]) {
+  const all = {
+    id: null,
+    name: "Tüm belgeler",
+    document_count: courses.reduce((n, c) => n + c.document_count, 0),
+    total_pages: courses.some((c) => c.total_pages == null)
+      ? null
+      : courses.reduce((n, c) => n + c.total_pages, 0),
+  };
+  for (const c of [all, ...courses]) {
     const b = button(
       c.name,
       () => {
         active = c.id;
-        el("filter").value = "";
+        resetFilters();
         render();
+        return loadDocuments();
       },
       active === c.id ? "selected" : "",
     );
-    b.append(
-      node("small", docs.filter((d) => !c.id || d.course_id === c.id).length),
-    );
+    b.append(node("small", c.document_count));
     list.append(b);
   }
-  el("heading").textContent = selected()?.name || "Tüm belgeler";
+  const current = selected() || all;
+  el("heading").textContent = current.name;
+  el("summary").textContent =
+    current.document_count + " PDF" +
+    (current.total_pages == null ? "" : " · " + current.total_pages + " sayfa");
   el("manage").hidden = !active;
   el("add").textContent = courses.length ? "＋ PDF yükle" : "＋ İlk dersi ekle";
-  renderFiles();
+}
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + " bayt";
+  const unit = bytes < 1024 ** 2 ? "KB" : "MB";
+  const value = bytes / (unit === "KB" ? 1024 : 1024 ** 2);
+  return value.toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " " + unit;
+}
+function inProgress(doc) {
+  return ["queued", "processing"].includes(doc.text_status) &&
+    Date.now() - Date.parse(doc.queued_at + "Z") < 600000;
+}
+function textAction(doc) {
+  if (doc.text_status === "ready") {
+    return button("Metni oku", () => openReader(doc));
+  }
+  if (inProgress(doc)) {
+    return node("small", doc.text_status === "queued" ? "Sırada" : "İşleniyor…");
+  }
+  if (doc.text_status === "no_text") return node("small", "Metin bulunamadı");
+  const label = doc.text_status === "pending" ? "Metin çıkar" : "Tekrar dene";
+  return button(label, async () => {
+    await api("/documents/" + doc.id + "/process", "POST");
+    await loadDocuments(page);
+  });
+}
+let readerRequest = 0;
+const reader = el("reader");
+el("readerClose").onclick = () => reader.close();
+reader.onclose = () => {
+  readerRequest++;
+  el("pageText").textContent = el("readerTitle").textContent = "";
+};
+async function openReader(doc, number = 1) {
+  const id = ++readerRequest;
+  if (!reader.open) reader.showModal();
+  el("readerTitle").textContent = doc.title;
+  el("pageNumber").textContent = number + " / " + doc.page_count;
+  el("pageText").textContent = "Yükleniyor…";
+  el("pageBack").disabled = number === 1;
+  el("pageForward").disabled = number === doc.page_count;
+  el("pageBack").onclick = () => openReader(doc, number - 1);
+  el("pageForward").onclick = () => openReader(doc, number + 1);
+  try {
+    const data = await api("/documents/" + doc.id + "/pages/" + number);
+    if (id !== readerRequest || !reader.open) return;
+    el("pageText").textContent = data.content || "Bu sayfada metin bulunamadı.";
+    el("pageText").scrollTop = 0;
+    if (data.is_ocr) el("pageNumber").textContent += " · OCR";
+  } catch (error) {
+    if (id === readerRequest && reader.open) el("pageText").textContent = error.message;
+  }
 }
 function renderFiles() {
-  const q = el("filter").value.trim().toLocaleLowerCase("tr");
-  const visible = docs.filter(
-    (d) =>
-      (!active || d.course_id === active) &&
-      d.title.toLocaleLowerCase("tr").includes(q),
-  );
   const files = el("files");
   files.replaceChildren();
-  if (!visible.length)
+  if (!docs.length)
     files.append(
       node(
         "p",
-        q
-          ? "Bu başlıkla eşleşen belge yok."
+        el("filter").value.trim() || el("minPages").value
+          ? "Bu ölçütlere uyan belge yok."
           : courses.length
             ? "Burada henüz belge yok. İlk PDF’ni yükleyebilirsin."
             : "Derslerini ekleyerek arşivini oluşturmaya başla.",
       ),
     );
-  for (const doc of visible) {
+  for (const doc of docs) {
     const row = node("div", "", "file");
     const info = node("div", "", "info");
+    const details = [courses.find((c) => c.id === doc.course_id)?.name];
+    if (doc.page_count != null) details.push(doc.page_count + " sayfa");
+    if (doc.size_bytes != null) details.push(formatSize(doc.size_bytes));
     info.append(
       node("strong", doc.title),
-      node("small", courses.find((c) => c.id === doc.course_id)?.name || ""),
+      node("small", details.filter(Boolean).join(" · ")),
     );
     const actions = node("div", "", "actions");
     const path = "/documents/" + doc.id;
     actions.append(
+      textAction(doc),
       button("İndir", async () => {
-        const blob = await api(path + "/download", "GET", null, true);
+        const blob = await api(path + "/download", "GET", null, "blob");
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = doc.title + ".pdf";
@@ -205,7 +330,15 @@ function renderFiles() {
     files.append(row);
   }
 }
-el("filter").oninput = renderFiles;
+el("filter").oninput = () => {
+  requestId++;
+  clearTimeout(pollTimer);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => run(() => loadDocuments()), 250);
+};
+el("minPages").onchange = el("sort").onchange = () => run(() => loadDocuments());
+el("previous").onclick = () => run(() => loadDocuments(page - 1));
+el("next").onclick = () => run(() => loadDocuments(page + 1));
 
 function dialog(title, hint, kind, fn) {
   el("action").textContent = title;
@@ -250,7 +383,7 @@ el("editor").onsubmit = (event) => {
 function newCourse() {
   edit("Ders ekle", "", async (name) => {
     active = (await api("/courses", "POST", { name })).id;
-    el("filter").value = "";
+    resetFilters();
   });
 }
 el("newCourse").onclick = newCourse;
@@ -290,7 +423,8 @@ el("picker").onchange = () =>
         "POST",
         data,
       );
-      el("filter").value = "";
+      resetFilters();
+      el("sort").value = "newest";
       await refresh();
       notice("PDF yüklendi.");
     } finally {
