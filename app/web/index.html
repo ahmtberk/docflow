@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DocFlow · Ders arşivi</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          width="32"
+          height="32"
+          viewBox="0 0 32 32"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect width="32" height="32" rx="9" fill="#5441af" />
+          <path d="M7 7q6 0 9 4 3-4 9-4v16q-6 0-9 3-3-3-9-3Z" fill="white" />
+          <path d="M16 11v15" stroke="#5441af" stroke-width="1.6" /></svg
+        >DocFlow
+      </div>
+      <nav>
+        <a href="/docs" target="_blank" rel="noopener">API dokümanı</a
+        ><button id="logout" hidden>Çıkış yap</button>
+      </nav>
+    </header>
+    <main>
+      <section id="auth">
+        <div class="intro">
+          <div class="illustration" aria-hidden="true">
+            <div class="paper one"></div>
+            <div class="paper two"></div>
+            <div class="paper front"><b>Aa</b><i></i><i></i><i></i></div>
+            <span>✦</span>
+          </div>
+          <h1>Ders notların <br />bir arada.</h1>
+          <p>
+            Her ders için bir klasör aç. Slaytlarını ve çıkmış sorularını yükle,
+            aradığın PDF’yi başlığıyla bul.
+          </p>
+        </div>
+        <form id="access" class="panel">
+          <h2 id="welcome">Giriş yap</h2>
+          <label
+            >E-posta<input
+              id="email"
+              type="email"
+              required
+              placeholder="ad@ornek.com"
+              autocomplete="email"
+              maxlength="255"
+          /></label>
+          <label
+            >Şifre<input
+              id="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              maxlength="256"
+          /></label>
+          <button id="submitLogin" class="primary">Giriş yap</button>
+          <button id="switch" type="button">Hesabın yok mu? Kayıt ol</button>
+        </form>
+      </section>
+      <section id="workspace" hidden>
+        <aside>
+          <div id="who"></div>
+          <h3>Dersler</h3>
+          <div id="courses"></div>
+          <button id="newCourse">＋ Ders ekle</button>
+        </aside>
+        <article>
+          <div class="row">
+            <h1 id="heading">Tüm belgeler</h1>
+            <button id="add" class="primary">＋ PDF yükle</button>
+          </div>
+          <div id="manage" hidden>
+            <button id="editCourse">Ders adını değiştir</button
+            ><button id="deleteCourse" class="danger">Dersi sil</button>
+          </div>
+          <input
+            type="search"
+            id="filter"
+            placeholder="Belge başlığında ara…"
+            aria-label="Belge başlığında ara"
+          />
+          <div id="files"></div>
+          <input type="file" id="picker" accept="application/pdf,.pdf" hidden />
+        </article>
+      </section>
+    </main>
+    <dialog id="dialog">
+      <form id="editor">
+        <h2 id="action"></h2>
+        <p id="hint"></p>
+        <input id="entry" required aria-label="Ad" />
+        <select id="target" aria-label="Ders"></select>
+        <div class="row">
+          <button type="button" id="cancel">Vazgeç</button
+          ><button class="primary" id="save">Kaydet</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
+</html>

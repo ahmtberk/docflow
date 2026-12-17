@@ -5,7 +5,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app import auth, courses, documents
@@ -54,3 +55,11 @@ async def validation_error(request: Request, exc: RequestValidationError):
 def health_check(db: auth.DB):
     db.execute(text("SELECT 1"))
     return {"status": "ok"}
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(ROOT / "app" / "web" / "index.html")
+
+
+app.mount("/assets", StaticFiles(directory=ROOT / "app" / "web"), name="assets")
