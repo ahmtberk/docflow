@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 from uuid import uuid4
@@ -283,6 +284,56 @@ def test_page_reader_and_ownership(client):
     assert client.delete(url, headers=h).status_code == 204
     with Session(app.state.engine) as db:
         assert db.get(DocumentPage, (did, 1)) is None
+
+
+def test_study_uses_only_owned_selected_pages(client, monkeypatch):
+    h = account(client)
+    other = account(client, "other@example.com")
+    cid = course(client, h)
+    upload_pdf = client.post(
+        f"/courses/{cid}/documents", headers=h, files={"file": ("notes.pdf", text_pdf())}
+    )
+    url = f"/documents/{upload_pdf.json()['id']}/study"
+    source = "Bitkiler ışık enerjisini kullanır. Kökler topraktan su alır. Yapraklar gaz alışverişini sağlar."
+    with Session(app.state.engine) as db:
+        db.get(DocumentPage, (upload_pdf.json()["id"], 3)).content = source
+        db.commit()
+    calls = []
+    questions = [
+        {"source_id": 1, "term": "ışık"},
+        {"source_id": 2, "term": "topraktan"},
+        {"source_id": 3, "term": "uydurma"},
+    ]
+
+    def fake_model(instructions, source, schema):
+        calls.append(json.loads(source))
+        assert schema["$defs"]["DraftQuestion"]["properties"]["source_id"]["enum"] == [1, 2, 3]
+        return json.dumps({"summary": "Kısa özet", "questions": questions})
+
+    monkeypatch.setattr("app.study.generate", fake_model)
+    selection = {"first_page": 2, "last_page": 3}
+    assert client.post(url, json=selection).status_code == 401
+    assert client.post(url, json=selection, headers=other).status_code == 404
+    for start, end in ((0, 3), (3, 2), (2, 2), (1, 4)):
+        body = {"first_page": start, "last_page": end}
+        assert client.post(url, json=body, headers=h).status_code == 422
+    assert not calls
+    result = client.post(url, json=selection, headers=h)
+    assert result.status_code == 200
+    cards = result.json()["questions"]
+    assert len(cards) == 3
+    assert cards[0]["question"] == "Bitkiler ____ enerjisini kullanır."
+    for card in cards:
+        assert card["page"] == 3 and card["quote"] in source
+        assert card["question"].replace("____", card["answer"]) == card["quote"]
+    assert "no-store" in result.headers["cache-control"]
+    assert len(calls) == 1 and " ".join(calls[0].values()) == source
+    questions[0]["source_id"] = 5
+    assert client.post(url, json=selection, headers=h).status_code == 502
+    questions.pop()
+    assert client.post(url, json=selection, headers=h).status_code == 502
+    monkeypatch.setattr("app.study.MAX_CHARS", 2)
+    assert client.post(url, json=selection, headers=h).status_code == 413
 
 
 def test_failed_extraction_can_retry(client, monkeypatch):

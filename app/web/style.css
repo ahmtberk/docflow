@@ -309,9 +309,49 @@ dialog p {
   margin: 0;
   overflow-wrap: anywhere;
 }
-#reader {
+#reader,
+#study {
   width: min(760px, 94vw);
   padding: clamp(14px, 4vw, 30px);
+}
+#study {
+  max-height: 90vh;
+  overflow-wrap: anywhere;
+}
+#studyForm {
+  grid-template-columns: 1fr 1fr auto;
+  align-items: end;
+  margin: 22px 0 8px;
+  gap: 12px;
+}
+#studyForm label {
+  min-width: 0;
+}
+#studyResult p {
+  max-width: none;
+  color: var(--ink);
+  margin: 8px 0;
+  font-size: 16px;
+}
+#studyResult details {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+#studyResult summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--violet);
+}
+#studyResult button {
+  background: var(--lavender);
+}
+@media (max-width: 500px) {
+  #studyForm {
+    grid-template-columns: 1fr 1fr;
+  }
+  #generate {
+    grid-column: 1 / -1;
+  }
 }
 #readerTitle {
   font-size: 21px;

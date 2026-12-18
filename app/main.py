@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
-from app import auth, courses, documents
+from app import auth, courses, documents, study
 from app.database import build_engine, upgrade_database
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +39,7 @@ app = FastAPI(title="DocFlow", version="1.0.0", lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(courses.router)
 app.include_router(documents.router)
+app.include_router(study.router)
 
 
 @app.exception_handler(RequestValidationError)

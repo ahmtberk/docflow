@@ -18,6 +18,20 @@ On macOS and Linux use `python3 run.py`. The launcher installs the pinned depend
 
 To debug, stop the server, install the Python and Python Debugger extensions in VS Code, select the interpreter in `.venv` and press F5. The provided launch configuration starts Uvicorn without the reloader so breakpoints stay in a single process.
 
+## Local AI study guides (optional)
+
+On Windows x64 with a Vulkan-capable GPU, run the following once from the project root after the first local launch.
+
+```powershell
+py scripts/setup_ai.py
+```
+
+The installer verifies SHA-256 hashes for [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13465) and [Qwen3.5-2B Q4_K_M](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF). Allow about 1.4 GB for the downloads in `.venv/llama`. The local model is optional and is not bundled in the Compose image.
+
+Open **Özet ve sorular** on a processed PDF, select a page range and click **Hazırla**. The model summarizes the material and suggests terms to hide. The API creates three fill-in-the-blank questions using terms present in the source, falling back to words from the text if a suggestion is missing. Expand a question to see the answer and open **Kaynak** to check its original page. Model summaries can be inaccurate. Excerpts reproduce any OCR errors.
+
+The API checks document ownership before reading pages. Requests are limited to 50 consecutive pages, 18,000 characters and 250 excerpts. Shorten the range for dense material. The app runs one local model request at a time, using an authenticated loopback connection. It terminates the model process after generation and does not store the guide. The library and OCR still work without the model.
+
 ## Use PostgreSQL
 
 Create a database named `docflow` if you have no database yet. The local app applies pending Alembic migrations on startup. Changing the database URL does not copy data between databases.
@@ -93,6 +107,7 @@ Use [Swagger UI](http://127.0.0.1:8000/docs). Call `POST /login` with a JSON ema
 | GET | `/documents` | Return a page of matching documents and the `X-Total-Count` header |
 | GET | `/documents/{id}/download` | Download an owned PDF |
 | GET | `/documents/{id}/pages/{page_number}` | Read one page of text and its OCR flag, starting at page 1 |
+| POST | `/documents/{id}/study` | Generate a Turkish summary and three questions with source excerpts. Example body `{"first_page": 1, "last_page": 3}` |
 | POST | `/documents/{id}/process` | Queue an unprocessed PDF or retry a failed, empty or stale job |
 | PATCH, DELETE | `/documents/{id}` | Rename or remove a document |
 

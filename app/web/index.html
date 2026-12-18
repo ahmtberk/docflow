@@ -110,6 +110,20 @@
         </article>
       </section>
     </main>
+    <dialog id="study" aria-labelledby="studyTitle">
+      <div class="row">
+        <h2 id="studyTitle">Özet ve sorular</h2>
+        <button id="studyClose">Kapat</button>
+      </div>
+      <small id="studyFile"></small>
+      <form id="studyForm">
+        <label>İlk sayfa<input type="number" min="1" id="firstPage" required /></label>
+        <label>Son sayfa<input type="number" min="1" id="lastPage" required /></label>
+        <button class="primary" id="generate">Hazırla</button>
+      </form>
+      <small id="studyStatus" role="status"></small>
+      <section id="studyResult"></section>
+    </dialog>
     <dialog id="reader" aria-labelledby="readerTitle">
       <div class="row">
         <h2 id="readerTitle"></h2>

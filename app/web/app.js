@@ -20,6 +20,16 @@ const messages = {
   "Invalid PDF filename": "Geçerli bir PDF dosyası seç.",
   "Expected PDF content": "Dosyanın içeriği PDF biçiminde değil.",
   "Unreadable PDF": "PDF okunamadı.",
+  "Invalid page range": "Belge içinden en fazla 50 ardışık sayfa seç.",
+  "No text in selected pages": "Bu sayfalarda okunabilir metin yok.",
+  "Not enough text for questions": "Üç soru için yeterli metin yok. Daha fazla sayfa seç.",
+  "Select fewer pages": "Metin çok uzun. Daha az sayfa seç.",
+  "Document text is not ready": "Belgenin metni henüz hazır değil.",
+  "Local model is not installed": "Yerel model kurulu değil. README’deki kurulum adımlarına bak.",
+  "Local model failed to start": "Yerel model başlatılamadı.",
+  "Local model is busy": "Model başka bir istek üzerinde çalışıyor. Biraz sonra tekrar dene.",
+  "Local model timed out": "İşlem zaman aşımına uğradı. Daha az sayfa seç.",
+  "Invalid study guide": "Yanıt doğrulanamadı. Daha kısa bir sayfa aralığı dene.",
 };
 function notice(message) {
   clearTimeout(noticeTimeout);
@@ -47,6 +57,7 @@ function logout() {
   requestId++;
   clearTimeout(pollTimer);
   el("reader").close();
+  el("study").close();
   el("sort").value = "newest";
   el("files").replaceChildren();
   el("courses").replaceChildren();
@@ -279,6 +290,64 @@ async function openReader(doc, number = 1) {
     if (id === readerRequest && reader.open) el("pageText").textContent = error.message;
   }
 }
+const study = el("study");
+let studyRequest = 0;
+el("studyClose").onclick = () => study.close();
+study.onclose = () => {
+  studyRequest++;
+  el("studyResult").replaceChildren();
+  el("studyFile").textContent = "";
+  el("studyForm").onsubmit = null;
+};
+function openStudy(doc) {
+  const first = el("firstPage"), last = el("lastPage");
+  first.max = last.max = doc.page_count;
+  first.value = 1;
+  last.value = Math.min(doc.page_count, 50);
+  el("studyFile").textContent = doc.title + " · " + doc.page_count + " sayfa";
+  el("studyStatus").textContent = "Yerel model, seçtiğin sayfalardan özet ve 3 soru hazırlayacak.";
+  el("generate").disabled = false;
+  el("studyForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const id = ++studyRequest;
+    const start = first.valueAsNumber, end = last.valueAsNumber;
+    const status = el("studyStatus"), result = el("studyResult");
+    result.replaceChildren();
+    if (start > end || end - start >= 50) {
+      status.textContent = messages["Invalid page range"];
+      return;
+    }
+    el("generate").disabled = true;
+    status.textContent = "Yerel model çalışıyor. Bu işlem biraz sürebilir…";
+    try {
+      const guide = await api("/documents/" + doc.id + "/study", "POST", {
+        first_page: start, last_page: end,
+      });
+      if (!study.open || id !== studyRequest) return;
+      status.textContent = "Sayfa " + start + "–" + end + " · Yapay zekâ hata yapabilir. Cevapları kaynak sayfayla karşılaştır.";
+      result.append(
+        node("h3", "Özet"),
+        node("p", guide.summary),
+        node("h3", "Boşluğu doldur · Cevabı görmek için soruyu aç"),
+      );
+      for (const item of guide.questions) {
+        const card = node("details", "");
+        card.append(
+          node("summary", item.question),
+          node("strong", item.answer),
+          node("p", "“" + item.quote + "”"),
+          button("Kaynak · Sayfa " + item.page, () => openReader(doc, item.page)),
+        );
+        result.append(card);
+      }
+    } catch (error) {
+      if (id === studyRequest) status.textContent = error.message;
+    } finally {
+      if (id === studyRequest) el("generate").disabled = false;
+    }
+  };
+  study.showModal();
+}
 function renderFiles() {
   const files = el("files");
   files.replaceChildren();
@@ -305,6 +374,9 @@ function renderFiles() {
     );
     const actions = node("div", "", "actions");
     const path = "/documents/" + doc.id;
+    if (doc.text_status === "ready") {
+      actions.append(button("Özet ve sorular", () => openStudy(doc)));
+    }
     actions.append(
       textAction(doc),
       button("İndir", async () => {
