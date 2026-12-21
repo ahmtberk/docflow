@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, false
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, false, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -58,3 +58,14 @@ class DocumentPage(Base):
     page_number: Mapped[int] = mapped_column(primary_key=True)
     content: Mapped[str] = mapped_column(Text)
     is_ocr: Mapped[bool] = mapped_column(server_default=false())
+    # Lowercase words without accents. See app.text_search.
+    search_text: Mapped[str] = mapped_column(Text, server_default="")
+
+
+# SQLite has no tsvector and scans the pages instead.
+Index(
+    "ix_document_pages_search",
+    text("to_tsvector('simple', search_text)"),
+    postgresql_using="gin",
+    _table=DocumentPage.__table__,
+).ddl_if(dialect="postgresql")

@@ -39,7 +39,7 @@
           <h1>Ders notların <br />bir arada.</h1>
           <p>
             Her ders için bir klasör aç. Slaytlarını ve çıkmış sorularını yükle,
-            aradığın PDF’yi başlığıyla bul.
+            aradığın konunun geçtiği sayfayı bul.
           </p>
         </div>
         <form id="access" class="panel">
@@ -84,7 +84,7 @@
           </div>
           <div class="filters">
             <input type="search" id="filter" maxlength="250"
-              placeholder="Belge başlığında ara…" aria-label="Belge başlığında ara" />
+              placeholder="Başlıklarda ve PDF içinde ara…" aria-label="Başlıklarda ve PDF içinde ara" />
             <select id="minPages" aria-label="En az sayfa sayısı">
               <option value="">Tüm uzunluklar</option>
               <option value="10">10+ sayfa</option>
@@ -106,6 +106,12 @@
             <small id="page"></small>
             <button id="next">Sonraki →</button>
           </nav>
+          <section id="inside" aria-labelledby="insideTitle" hidden>
+            <h3 id="insideTitle">Belgelerin içinde</h3>
+            <small id="insideStatus" role="status"></small>
+            <div id="hits"></div>
+            <button id="moreHits" hidden>Daha fazla göster</button>
+          </section>
           <input type="file" id="picker" accept="application/pdf,.pdf" hidden />
         </article>
       </section>

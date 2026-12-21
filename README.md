@@ -1,6 +1,6 @@
 # DocFlow
 
-A private course library built with FastAPI, SQLAlchemy and PostgreSQL. Students can organise PDFs by course, search by title, read extracted text page by page and download the original documents. The Turkish web interface uses the same REST API as the interactive API docs.
+A private course library built with FastAPI, SQLAlchemy and PostgreSQL. Students can organise PDFs by course, search titles and page text, read extracted text page by page and download the original documents. The Turkish web interface uses the same REST API as the interactive API docs.
 
 ## Try it locally
 
@@ -64,7 +64,7 @@ The launcher and Docker build fetch the Turkish and English [Tesseract models](h
 
 After an upload commits, FastAPI schedules extraction in the background. Without `REDIS_URL`, this runs in the API process. Compose starts a separate Redis broker and Celery worker by default. The broker receives only a document ID and a job ID. To use your own Redis instance, set `REDIS_URL` in `.env`, restart the API and run `python -m celery -A app.worker:celery worker --pool=solo --loglevel=INFO` from the same environment with access to the same database and upload directory.
 
-Revisions `0004` and `0005` add extraction state and page text. For older files, run `python -m app.process_existing` after applying migrations. Extraction preserves page numbers, skips completed jobs and caps input at 2,500 pages and output at 5 million characters per document. The UI allows retrying failed jobs and jobs that remain queued or processing for ten minutes. Deleting a document removes its extracted pages through a foreign key cascade.
+Revisions `0004` and `0005` add extraction state and page text. Revision `0006` adds the normalized text used for search and fills it for existing pages, so the first start after an upgrade can take longer. For older files, run `python -m app.process_existing` after applying migrations. Extraction preserves page numbers, skips completed jobs and caps input at 2,500 pages and output at 5 million characters per document. The UI allows retrying failed jobs and jobs that remain queued or processing for ten minutes. Deleting a document removes its extracted pages through a foreign key cascade.
 
 ## Database migrations and older PDFs
 
@@ -117,6 +117,14 @@ Use [Swagger UI](http://127.0.0.1:8000/docs). Call `POST /login` with a JSON ema
 
 The API returns an array. Clients that previously fetched all documents in one request should now request successive pages until they reach the matching count in `X-Total-Count`. Page numbers start at 1. The API defaults to 20 documents per page and allows 1–100. The web app requests 10. Sorting supports `newest` (default), `oldest`, `pages` and `size`. Both numeric sorts use descending order with unknown values last.
 
+### Search inside PDFs
+
+`GET /search?q=normalizasyon&course_id=1&min_pages=25&page=1&page_size=10` returns the pages that contain every word of the query, newest document first, each with a short excerpt. `X-Total-Count` holds the number of matching pages. A query needs at least one word of two letters.
+
+Each query word matches the beginning of a word, so “normalizasyon” also finds “normalizasyonun”. Case and accents are ignored: “IŞIK”, “ışık” and “isik” are equal. `document_pages.search_text` stores the normalized words, so SQLite and PostgreSQL follow the same rules. PostgreSQL uses a GIN index on that column. SQLite scans the pages.
+
+Results are not ranked by relevance. Words split by a hyphen at the end of a line are not joined, and only the first 100,000 characters of a page are indexed.
+
 ## Tests
 
 After running the launcher, use the virtual environment in PowerShell.
@@ -132,4 +140,4 @@ The [GitHub Actions workflow](.github/workflows/tests.yml) runs the suite agains
 
 ## Scope
 
-This is a local portfolio application. The 20 MiB PDF limit is checked after multipart parsing. For an internet deployment, enforce body limits at the reverse proxy, isolate file parsing and malware scanning, add TLS, rate limits and storage quotas, and run migrations once before starting multiple workers. Search covers titles only. No external AI services are called.
+This is a local portfolio application. The 20 MiB PDF limit is checked after multipart parsing. For an internet deployment, enforce body limits at the reverse proxy, isolate file parsing and malware scanning, add TLS, rate limits and storage quotas, and run migrations once before starting multiple workers. No external AI services are called.

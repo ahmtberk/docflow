@@ -261,6 +261,26 @@ article h1 {
   padding: 18px 0;
   gap: 16px;
 }
+#inside {
+  margin-top: 28px;
+}
+.hit {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  color: var(--ink);
+  font-weight: 400;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+mark {
+  background: #fbe3b5;
+  color: inherit;
+  border-radius: 3px;
+}
 .badge {
   background: #fce5d9;
   color: #9e3e23;

@@ -7,7 +7,7 @@ let token = "",
   active = null;
 const pageSize = 10;
 let noticeTimeout, onSave, searchTimer, pollTimer;
-let page = 1, requestId = 0;
+let page = 1, requestId = 0, hitsId = 0;
 
 const messages = {
   "Invalid email or password": "E-posta veya şifre yanlış.",
@@ -29,6 +29,7 @@ const messages = {
   "Local model failed to start": "Yerel model başlatılamadı.",
   "Local model is busy": "Model başka bir istek üzerinde çalışıyor. Biraz sonra tekrar dene.",
   "Local model timed out": "İşlem zaman aşımına uğradı. Daha az sayfa seç.",
+  "Search term is too short": "PDF içinde aramak için en az iki harf yaz.",
   "Invalid study guide": "Yanıt doğrulanamadı. Daha kısa bir sayfa aralığı dene.",
 };
 function notice(message) {
@@ -55,6 +56,7 @@ function logout() {
   el("access").reset();
   resetFilters();
   requestId++;
+  clearHits();
   clearTimeout(pollTimer);
   el("reader").close();
   el("study").close();
@@ -178,6 +180,7 @@ async function loadDocuments(target = 1, polling = false) {
     el("results").textContent = "Yükleniyor…";
     el("pagination").hidden = true;
     el("files").replaceChildren();
+    clearHits();
   }
   let result;
   try {
@@ -193,7 +196,7 @@ async function loadDocuments(target = 1, polling = false) {
   if (target > pages) return loadDocuments(pages);
   page = target;
   docs = result.items;
-  el("results").textContent = q || min ? result.total + " sonuç" : "";
+  el("results").textContent = q || min ? result.total + (q ? " başlık eşleşti" : " sonuç") : "";
   el("pagination").hidden = pages <= 1;
   el("page").textContent = page + " / " + pages;
   el("previous").disabled = page === 1;
@@ -202,6 +205,47 @@ async function loadDocuments(target = 1, polling = false) {
   if (docs.some(inProgress)) {
     pollTimer = setTimeout(() => run(() => loadDocuments(page, true)), 3000);
   }
+  if (q && !polling) await loadHits(++hitsId, q, min);
+}
+function clearHits() {
+  hitsId++;
+  el("inside").hidden = el("moreHits").hidden = true;
+  el("hits").replaceChildren();
+}
+async function loadHits(id, q, min, hitPage = 1) {
+  const params = new URLSearchParams({ q, page: hitPage, page_size: pageSize });
+  if (active) params.set("course_id", active);
+  if (min) params.set("min_pages", min);
+  el("inside").hidden = false;
+  el("moreHits").hidden = true;
+  if (hitPage === 1) el("insideStatus").textContent = "Aranıyor…";
+  let result;
+  try {
+    result = await api("/search?" + params, "GET", null, "page");
+  } catch (error) {
+    if (id === hitsId) el("insideStatus").textContent = error.message;
+    return;
+  }
+  if (id !== hitsId) return;
+  el("insideStatus").textContent = result.total
+    ? result.total + " sayfada bulundu"
+    : "PDF’lerin içinde bulunamadı.";
+  for (const hit of result.items) el("hits").append(hitCard(hit));
+  el("moreHits").hidden = hitPage * pageSize >= result.total;
+  el("moreHits").onclick = () => run(() => loadHits(id, q, min, hitPage + 1));
+}
+function hitCard(hit) {
+  const doc = { id: hit.document_id, title: hit.title, page_count: hit.page_count };
+  const card = button("", () => openReader(doc, hit.page_number), "hit");
+  const text = node("span", "");
+  // Text nodes only, so markup inside a PDF is never interpreted.
+  text.append(...hit.excerpt.map((p) => (p.match ? node("mark", p.text) : p.text)));
+  card.append(
+    node("strong", hit.title),
+    node("small", "Sayfa " + hit.page_number + (hit.is_ocr ? " · OCR" : "")),
+    text,
+  );
+  return card;
 }
 function selected() {
   return courses.find((c) => c.id === active);
@@ -355,7 +399,9 @@ function renderFiles() {
     files.append(
       node(
         "p",
-        el("filter").value.trim() || el("minPages").value
+        el("filter").value.trim()
+          ? "Başlığı eşleşen belge yok."
+          : el("minPages").value
           ? "Bu ölçütlere uyan belge yok."
           : courses.length
             ? "Burada henüz belge yok. İlk PDF’ni yükleyebilirsin."

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.models import Document, DocumentPage
 from app.ocr import read_scans
 from app.storage import file_path
+from app.text_search import search_text
 
 logger = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=10)
@@ -116,6 +117,7 @@ def process_document(engine: Engine, uploads: Path, document_id: int, job: str):
                             "page_number": n,
                             "content": text,
                             "is_ocr": is_ocr,
+                            "search_text": search_text(text),
                         }
                         for n, (text, is_ocr) in enumerate(pages, 1)
                     ],
