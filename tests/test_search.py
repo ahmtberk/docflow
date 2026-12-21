@@ -1,3 +1,6 @@
+import struct
+from uuid import uuid4
+
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -5,9 +8,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import build_engine, upgrade_database
+from app.embeddings import CHUNK_CHARS, chunks, embed_document
 from app.main import ROOT, app
-from app.models import Document, DocumentPage
-from app.text_search import excerpt, search_text, words
+from app.models import Document, DocumentPage, PageVector
+from app.text_search import excerpt, search_text, variants, words
 from tests.test_api import account, client, course, database_url  # noqa: F401
 from tests.test_pdf import text_pdf
 
@@ -15,7 +19,7 @@ from tests.test_pdf import text_pdf
 def add_document(course_id, title, *pages):
     with Session(app.state.engine) as db:
         doc = Document(
-            course_id=course_id, title=title, filename="x.pdf",
+            course_id=course_id, title=title, filename=f"uploads/{course_id}/{uuid4().hex}.pdf",
             page_count=len(pages), text_status="ready",
         )
         db.add(doc)
@@ -158,3 +162,87 @@ def test_postgresql_uses_the_index(client):  # noqa: F811
         sql = str(stmt.compile(connection, compile_kwargs={"literal_binds": True}))
         plan = "\n".join(connection.scalars(text("EXPLAIN " + sql.replace(":", "\\:"))))
         assert "ix_document_pages_search" in plan
+
+
+def test_english_singular_and_plural(client):  # noqa: F811
+    assert variants("queries") == ["queries", "query"]
+    assert variants("indexes") == ["indexes", "index"]
+    assert variants("tables") == ["tables", "table"]
+    for word in ("ders", "class", "status", "analysis"):
+        assert variants(word) == [word]
+    h = account(client)
+    did = add_document(course(client, h), "DB", "Slow queries", "An index on a table")
+    assert find(client, h, "query") == (1, [(did, 1)])
+    assert find(client, h, "indexes tables") == (1, [(did, 2)])
+    hit = client.get("/search?q=indexes", headers=h).json()[0]
+    assert {"text": "index", "match": True} in hit["excerpt"]
+
+
+def test_chunks_keep_every_word():
+    content = " ".join(f"word{n}" for n in range(1000))
+    parts = chunks(content)
+    assert " ".join(parts) == content
+    assert max(map(len, parts)) <= CHUNK_CHARS
+    assert chunks("x" * 3000) == ["x" * 1200, "x" * 1200, "x" * 600]
+    assert chunks("Title") == [] == chunks("")
+
+
+@pytest.fixture
+def fake_model(monkeypatch):
+    """Two topics as two dimensions, with a Turkish and an English word for each."""
+    def embed(texts, kind):
+        def vector(text):
+            text = text.lower()
+            animals = any(w in text for w in ("cat", "kedi"))
+            return struct.pack("<2f", *((1, 0) if animals else (0, 1)))
+        return [vector(text) for text in texts]
+
+    monkeypatch.setattr("app.embeddings.installed", lambda: True)
+    monkeypatch.setattr("app.search.installed", lambda: True)
+    monkeypatch.setattr("app.embeddings.embed", embed)
+
+
+def test_similar_pages_cross_languages_not_accounts(client, fake_model):  # noqa: F811
+    a, b = account(client), account(client, "other@example.com")
+    cid = course(client, a)
+    long_page = "Databases store rows. " * 56 + "The cat sleeps all day long."
+    did = add_document(cid, "Animals", "Databases store rows and columns.", long_page)
+    assert embed_document(app.state.engine, did)
+    assert embed_document(app.state.engine, did)  # Running twice replaces vectors.
+
+    assert client.get("/search/similar?q=kedi").status_code == 401
+    result = client.get("/search/similar?q=kedi&limit=1", headers=a)
+    assert result.status_code == 200 and "no-store" in result.headers["cache-control"]
+    (hit,) = result.json()
+    # The preview comes from the matching part, not from the start of the page.
+    assert hit["page_number"] == 2 and "cat sleeps" in hit["excerpt"][0]["text"]
+    pages = [h["page_number"] for h in client.get("/search/similar?q=kedi", headers=a).json()]
+    assert pages == [2, 1]
+
+    assert client.get("/search/similar?q=kedi", headers=b).json() == []
+    url = f"/search/similar?q=kedi&course_id={cid}"
+    assert client.get(url, headers=b).status_code == 404
+    assert client.get("/search/similar?q=!", headers=a).status_code == 422
+    assert client.delete(f"/documents/{did}", headers=a).status_code == 204
+    with Session(app.state.engine) as db:
+        assert db.query(PageVector).count() == 0
+
+
+def test_text_survives_a_model_failure(client, fake_model, monkeypatch):  # noqa: F811
+    def broken(texts, kind):
+        raise RuntimeError("Simulated model failure")
+
+    monkeypatch.setattr("app.embeddings.embed", broken)
+    h = account(client)
+    client.post(
+        f"/courses/{course(client, h)}/documents", headers=h,
+        files={"file": ("a.pdf", text_pdf())},
+    )
+    assert client.get("/documents", headers=h).json()[0]["text_status"] == "ready"
+    assert find(client, h, "last page")[0] == 1
+
+
+def test_similar_pages_without_model(client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.search.installed", lambda: False)
+    response = client.get("/search/similar?q=kedi", headers=account(client))
+    assert response.status_code == 503

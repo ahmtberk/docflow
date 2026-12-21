@@ -28,6 +28,25 @@ def words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", fold(text)[0])
 
 
+def variants(term: str) -> list[str]:
+    """Add the other number of an English noun, such as "query" for "queries".
+
+    Turkish words can end in the same letters. A wrong guess only adds a spelling
+    that matches nothing or a few extra pages, and the original always stays.
+    """
+    if len(term) < 5:
+        return [term]
+    if term.endswith("ies"):
+        return [term, term[:-3] + "y"]
+    if term.endswith("y"):
+        return [term, term[:-1] + "ies"]
+    if term.endswith(("sses", "shes", "ches", "xes")):
+        return [term, term[:-2]]
+    if term.endswith("s") and not term.endswith(("ss", "us", "is")):
+        return [term, term[:-1]]
+    return [term]
+
+
 def search_text(content: str) -> str:
     """Words separated by single spaces, with a leading space for prefix matching."""
     return " " + " ".join(words(content[:MAX_INDEXED_CHARS]))

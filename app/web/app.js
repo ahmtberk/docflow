@@ -205,12 +205,33 @@ async function loadDocuments(target = 1, polling = false) {
   if (docs.some(inProgress)) {
     pollTimer = setTimeout(() => run(() => loadDocuments(page, true)), 3000);
   }
-  if (q && !polling) await loadHits(++hitsId, q, min);
+  if (q && !polling) {
+    const search = ++hitsId;
+    await loadHits(search, q, min);
+    if (search === hitsId) await loadSimilar(search, q, min);
+  }
 }
 function clearHits() {
   hitsId++;
-  el("inside").hidden = el("moreHits").hidden = true;
+  el("inside").hidden = el("moreHits").hidden = el("similar").hidden = true;
   el("hits").replaceChildren();
+  el("similarHits").replaceChildren();
+}
+async function loadSimilar(id, q, min) {
+  const params = new URLSearchParams({ q });
+  if (active) params.set("course_id", active);
+  if (min) params.set("min_pages", min);
+  let found;
+  try {
+    found = await api("/search/similar?" + params);
+  } catch {
+    return; // The model is optional. Word search still works without it.
+  }
+  if (id !== hitsId) return;
+  const shown = new Set([...el("hits").children].map((card) => card.dataset.page));
+  const cards = found.map(hitCard).filter((card) => !shown.has(card.dataset.page));
+  el("similarHits").append(...cards);
+  el("similar").hidden = !cards.length;
 }
 async function loadHits(id, q, min, hitPage = 1) {
   const params = new URLSearchParams({ q, page: hitPage, page_size: pageSize });
@@ -237,6 +258,7 @@ async function loadHits(id, q, min, hitPage = 1) {
 function hitCard(hit) {
   const doc = { id: hit.document_id, title: hit.title, page_count: hit.page_count };
   const card = button("", () => openReader(doc, hit.page_number), "hit");
+  card.dataset.page = hit.document_id + "/" + hit.page_number;
   const text = node("span", "");
   // Text nodes only, so markup inside a PDF is never interpreted.
   text.append(...hit.excerpt.map((p) => (p.match ? node("mark", p.text) : p.text)));

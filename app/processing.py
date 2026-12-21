@@ -10,6 +10,7 @@ from pypdf import PdfReader
 from sqlalchemy import Engine, insert, update
 from sqlalchemy.orm import Session
 
+from app.embeddings import embed_document
 from app.models import Document, DocumentPage
 from app.ocr import read_scans
 from app.storage import file_path
@@ -126,6 +127,10 @@ def process_document(engine: Engine, uploads: Path, document_id: int, job: str):
         # Database exceptions may contain document text. Log only the error type.
         logger.error("Extraction failed for %s (%s)", document_id, type(exc).__name__)
         mark_failed(engine, document_id, job, "processing")
+        return
+    # The text is already readable, so this slower step can finish later.
+    if saved.rowcount and status == "ready":
+        embed_document(engine, document_id)
 
 
 def dispatch(engine: Engine, uploads: Path, document_id: int, job: str):

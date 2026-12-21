@@ -6,6 +6,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY scripts/setup_ocr.py scripts/
 RUN python scripts/setup_ocr.py
+COPY scripts/setup_search.py scripts/
+RUN python scripts/setup_search.py
 RUN useradd --system --uid 10001 docflow && mkdir -p /data/uploads && chown -R docflow /data
 COPY alembic.ini .
 COPY migrations/ migrations/

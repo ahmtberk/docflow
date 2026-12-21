@@ -1,6 +1,9 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, false, text
+from sqlalchemy import (
+    DateTime, ForeignKey, ForeignKeyConstraint, Index, LargeBinary, String, Text, false,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -69,3 +72,20 @@ Index(
     postgresql_using="gin",
     _table=DocumentPage.__table__,
 ).ddl_if(dialect="postgresql")
+
+
+class PageVector(Base):
+    __tablename__ = "page_vectors"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["document_id", "page_number"],
+            ["document_pages.document_id", "document_pages.page_number"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    document_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    page_number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    chunk: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    # 384 little-endian float32 numbers. See app.embeddings.
+    vector: Mapped[bytes] = mapped_column(LargeBinary)

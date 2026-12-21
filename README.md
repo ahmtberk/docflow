@@ -121,9 +121,24 @@ The API returns an array. Clients that previously fetched all documents in one r
 
 `GET /search?q=normalizasyon&course_id=1&min_pages=25&page=1&page_size=10` returns the pages that contain every word of the query, newest document first, each with a short excerpt. `X-Total-Count` holds the number of matching pages. A query needs at least one word of two letters.
 
-Each query word matches the beginning of a word, so “normalizasyon” also finds “normalizasyonun”. Case and accents are ignored: “IŞIK”, “ışık” and “isik” are equal. `document_pages.search_text` stores the normalized words, so SQLite and PostgreSQL follow the same rules. PostgreSQL uses a GIN index on that column. SQLite scans the pages.
+Each query word matches the beginning of a word, so “normalizasyon” also finds “normalizasyonun”. Case and accents are ignored: “IŞIK”, “ışık” and “isik” are equal. `document_pages.search_text` stores the normalized words, so SQLite and PostgreSQL follow the same rules. PostgreSQL uses a GIN index on that column. SQLite scans the pages. The other number of an English noun also matches, so “query” finds “queries”.
 
 Results are not ranked by relevance. Words split by a hyphen at the end of a line are not joined, and only the first 100,000 characters of a page are indexed.
+
+### Search by meaning (optional)
+
+Word search cannot find an English page from a Turkish question. Install a multilingual model once (about 135 MB, CPU only), then add the documents you already have.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/setup_search.py
+.\.venv\Scripts\python.exe -m app.embed_existing
+```
+
+The model is an int8 ONNX export of [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small), pinned by revision and SHA-256. The Docker image includes it. New PDFs are indexed in the background after text extraction, and no text leaves the machine. `GET /search/similar?q=normalizasyon nedir&limit=5` returns the closest pages of the signed-in user. Without the model it returns 503 and the web app shows word matches only.
+
+Measured on [XQuAD](https://github.com/google-deepmind/xquad) with the code in this repository, 1,190 Turkish questions against 240 English paragraphs: the right paragraph came first for 74% and was in the first five for 92%. Word search found none of them. These are encyclopedia paragraphs, so results on lecture slides may differ. Single ambiguous words such as “dizin” work less well than full questions.
+
+Vectors are stored as plain bytes and compared in memory, which took about 10 ms for 10,000 page parts and needs no database extension. A much larger library would need a vector index such as pgvector. There is always a closest page, so a result does not prove that the topic is in your documents.
 
 ## Tests
 
